@@ -31,7 +31,7 @@ This page summarises the capabilities currently implemented on the main developm
 - six modes—loop, wave, sampler, melody, pad and files—sharing the same sixteen pads;
 - an MPD218 knob selects the mode in six equal zones, with a
   configurable dead band that sets how much rotation a change costs;
-- only sampler mode records; loop mode manages sample assignments;
+- the GPIO button records in every mode; loop mode manages sample assignments;
 - both banks are always mixed, so a running loop survives any mode change;
 - the bank that received a pad press also receives its release, so changing
   mode mid-gesture cannot strand a recording;
@@ -77,18 +77,12 @@ This page summarises the capabilities currently implemented on the main developm
 
 ### Sampler
 
-- every pad records a one-shot, pad-associated sample;
-- a hold past a configurable threshold starts a recording;
-- recording is never quantized: a sample spans exactly press to release;
-- a rolling pre-roll recovers the head of the take, which elapses before the
-  hold is recognised;
-- the pre-roll drops anything captured while the sampler bank was sounding, so
-  a pad's own preview cannot bleed into its replacement;
-- a finished sample stays silent until its pad is tapped;
-- a tap plays the sample once from its start and stops at its end;
-- a tap during playback restarts the sample;
-- a further hold replaces the sample;
-- recording can use cleaned microphones or the exact speaker-monitor signal;
+- pads only play/retrigger existing samples; holding never overwrites them;
+- a GPIO26 button records to the first free slot in any performance mode;
+- sampler K3 selects MIC or MONITOR; the source persists across mode changes;
+- recording starts on the debounced press, stops on release and has no pre-roll;
+- the source is locked during each take, with a blinking microphone/speaker badge;
+- full banks refuse recording without replacing samples;
 - knobs 5 and 6 non-destructively trim the selected sample's head and tail;
 - maximum sample length configured separately from the loop length.
 

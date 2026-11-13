@@ -86,6 +86,7 @@ static void finish_recording(MusicBoxLoopBank *bank, uint8_t slot_index)
     if (slot->recorded_frames == 0u) {
         slot->state = MUSIC_BOX_LOOP_EMPTY;
         slot->assigned_sample = UINT8_MAX;
+        emit_event(bank, MUSIC_BOX_EVENT_RECORD_CANCELLED, slot_index, 0u);
         return;
     }
     slot->trim_end = slot->recorded_frames;
@@ -237,8 +238,8 @@ void music_box_loop_bank_set_recording_source(MusicBoxLoopBank *bank,
     bank->recording_source = source;
 }
 
-int music_box_loop_bank_start_monitor_recording(MusicBoxLoopBank *bank,
-                                                const MusicBoxTransport *transport)
+int music_box_loop_bank_start_recording(MusicBoxLoopBank *bank,
+    const MusicBoxTransport *transport, MusicBoxRecordingSource source)
 {
     if (bank == NULL || transport == NULL ||
         bank->mode != MUSIC_BOX_MODE_SAMPLER)
@@ -254,14 +255,20 @@ int music_box_loop_bank_start_monitor_recording(MusicBoxLoopBank *bank,
         MusicBoxLoopSlot *slot = &bank->slots[index];
         if (slot->recorded_frames != 0u || slot->state != MUSIC_BOX_LOOP_EMPTY)
             continue;
-        /* Pad-hold recording needs history from before its hold threshold;
-           monitor capture begins on the knob gesture and must not include it. */
+        /* Button takes start at the debounced press, with either source and
+           no historical audio from before the gesture. */
         bank->preroll_filled = 0u;
-        bank->recording_source = MUSIC_BOX_RECORD_MONITOR;
+        bank->recording_source = source;
         start_recording(bank, index, transport);
         return (int)index;
     }
     return -1;
+}
+
+int music_box_loop_bank_start_monitor_recording(MusicBoxLoopBank *bank,
+    const MusicBoxTransport *transport)
+{
+    return music_box_loop_bank_start_recording(bank, transport, MUSIC_BOX_RECORD_MONITOR);
 }
 
 bool music_box_loop_bank_finish_recording(MusicBoxLoopBank *bank, uint8_t slot)
@@ -570,7 +577,9 @@ bool music_box_loop_bank_delete_sample(MusicBoxLoopBank *samples,
                                        uint8_t sample_slot)
 {
     if (samples == NULL || loops == NULL || sample_slot >= MUSIC_BOX_LOOP_COUNT ||
-        samples->slots[sample_slot].recorded_frames == 0u)
+        samples->slots[sample_slot].recorded_frames == 0u ||
+        samples->slots[sample_slot].state == MUSIC_BOX_LOOP_RECORDING ||
+        samples->slots[sample_slot].state == MUSIC_BOX_LOOP_ARMED_FINISH)
         return false;
 
     MusicBoxLoopSlot *sample = &samples->slots[sample_slot];

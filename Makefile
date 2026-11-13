@@ -20,6 +20,7 @@ SOURCES = \
 	src/session_store.c \
 	src/audio_engine.c \
 	src/midi.c \
+	src/record_button.c \
 	src/display.c \
 	src/volume.c
 OBJECTS = $(SOURCES:.c=.o)
@@ -37,7 +38,9 @@ TEST_BINS = \
 	build/test_wave \
 	build/test_wave_midi \
 	build/test_wave_display \
-	build/test_wave_engine
+	build/test_wave_engine \
+	build/test_record_button \
+	build/test_button_recording
 
 .PHONY: all clean install test
 
@@ -96,11 +99,17 @@ clean:
 build/test_wave: tests/test_wave.c src/wave.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $^ -lm
 
-build/test_wave_midi: tests/test_wave_midi.c src/midi.c src/config.c src/volume.c src/rt_queue.c | build
+build/test_wave_midi: tests/test_wave_midi.c src/midi.c src/record_button.c src/config.c src/volume.c src/rt_queue.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/midi.c,$^) -lasound -lpthread -lm
 
 build/test_wave_display: tests/test_wave_display.c src/display.c src/wave.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/display.c,$^) -lm
 
 build/test_wave_engine: tests/test_wave_engine.c $(filter-out src/main.c src/midi.c src/display.c,$(SOURCES)) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/audio_engine.c,$^) $(LDLIBS)
+
+build/test_record_button: tests/test_record_button.c src/record_button.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $^
+
+build/test_button_recording: tests/test_button_recording.c $(filter-out src/main.c src/midi.c src/display.c,$(SOURCES)) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/audio_engine.c,$^) $(LDLIBS)

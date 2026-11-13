@@ -26,6 +26,9 @@ typedef struct {
     uint8_t beat;
     MusicBoxMode mode;
     MusicBoxRecordingSource recording_source;
+    MusicBoxRecordingSource selected_recording_source;
+    uint64_t recording_notice_until;
+    bool recording_bank_full;
     uint8_t selected_loop;
     uint8_t selected_sample;
     uint8_t pad_program;

@@ -79,6 +79,13 @@ int main(void)
     assert(!config.session_persistence_enabled);
     assert(strcmp(config.session_directory, "/tmp/music-box-session") == 0);
 
+    assert(load("record_button_enabled=true\nrecord_button_chip=/dev/gpiochip0\n"
+                "record_button_line=26\nrecord_button_active_low=true\n"
+                "record_button_debounce_ms=20\n", &config));
+    assert(config.record_button_enabled && config.record_button_active_low);
+    assert(config.record_button_line == 26 && config.record_button_debounce_ms == 20);
+    assert(!load("record_button_line=1024\n", &config));
+    assert(!load("record_button_debounce_ms=0\n", &config));
     /* Six zones, with hysteresis around all five boundaries. */
     const unsigned int edges[] = {21, 42, 64, 85, 106};
     const MusicBoxMode order[] = {MUSIC_BOX_MODE_LOOP, MUSIC_BOX_MODE_WAVE,

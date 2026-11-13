@@ -87,8 +87,8 @@ ascend from the controller's opposite row. The display follows printed labels.
 Loop mode manages tracks; it never records or trims samples. Knob 4 selects
 among recorded samples only. Holding a pad assigns the selected sample to that
 pad's loop track: holding pad 2 assigns it to loop 2. A short press starts or
-stops the same track. K3 retains its global monitor-recording toggle in this
-mode but is not used to choose the destination loop.
+stops the same track. K3 does not start recording in this
+mode; the GPIO button records using the source last selected in sampler mode.
 Starts wait for beat one of the next bar. The trimmed sample plays once and,
 if it is shorter than the bar, remains silent until beat one before restarting.
 A sample longer than a bar plays fully and restarts on the first bar boundary
@@ -106,34 +106,70 @@ into an unexpected recording or loop-control gesture.
 
 ### Sampler mode
 
-Every pad is a one-shot recorder. Nothing repeats on its own, and nothing is
-quantized: a sample lasts exactly as long as its pad was held.
+Sampler pads are playback-only: tap or hold a loaded pad to play its sample
+once. Tapping again retriggers it. Holding a pad never records or overwrites
+anything. An empty pad is silent.
 
-The pad itself always chooses the recording/playback slot. Knob 4 only chooses
-the existing sample edited by the trim knobs: K5 moves its start and K6 moves
-its end. Sampler mode shows the current K4 target as `TRIM Sx`; while either
-trim knob moves, the OLED shows that sample name, the whole sample as an
-outlined horizontal bar, and its retained range as a filled section.
+K4 selects the recorded sample edited by K5 (trim start) and K6 (trim end).
+Sampler mode shows this target as `TRIM Sx`. Moving a trim knob displays the
+retained range. K3 selects the recording source for the GPIO button.
 
-1. Hold a pad past `pad_hold_milliseconds` (400 ms by default): recording runs
-   from the moment of the press, with no wait for a beat or bar.
-2. Release: the recording closes immediately and stays with that pad, silent.
-3. Tap the pad: the sample plays once, from its start, and stops at its end.
-   Tapping again while it plays restarts it.
-4. Hold the pad again: a new recording replaces the sample.
+### GPIO recording button (all modes)
 
-Step 1 captures the head of the sample even though the press only becomes a
-recording gesture 400 ms later: the sampler keeps a rolling pre-roll of the last
-`pad_hold_milliseconds` of input and lays it down as the start of the take. A
-sample therefore spans press to release, which is what you want for a word, a
-hit or a short phrase, rather than the whole bar `quantize` would round it up
-to. Loop mode is unaffected and still follows `quantize`.
+Connect a normally open mechanical switch between **BCM GPIO26, physical pin
+37**, and **ground, physical pin 39**, with the Pi powered off. The switch has
+no polarity. GPIO26 is separate from the WM8960 I2S pins and OLED I2C pins.
+The input uses an internal pull-up; do not connect it to 5 V or a power pin.
 
-The pre-roll only keeps input captured while the sampler bank was silent. Since
-tapping a loaded pad previews it, re-recording over a pad that is sounding
-starts the take at the hold instead, losing that head. That is deliberate: those
-400 ms contain the outgoing sample coming back through the microphones, which
-would otherwise be pasted onto the front of its own replacement.
+1. In sampler mode, set K3 to MIC (CC 0–59) or MONITOR (68–127). The middle
+   60–67 band preserves the selection to avoid jitter. Startup selects MIC.
+2. Switch to any performance mode you want to play. The selected source persists;
+   K3 in wave mode continues selecting the waveform.
+3. Hold the GPIO button to record immediately into the first free sampler slot.
+   Release it to stop and save. There is no quantization or pad-hold pre-roll.
+4. The completed take becomes the selected sample for trimming and melody.
+
+The bottom-right microphone/speaker badge shows the source in every mode,
+including wave and volume/trim overlays. It blinks during recording and shows
+that take's locked source; `REC MIC Sx` or `REC MON Sx` identifies its slot.
+Changing K3 mid-take changes only the next take's source. A full bank shows
+`FULL` and replaces nothing. `BUSY` means another take or a session save prevents
+starting; release and press again. Reaching `max_sample_seconds` saves the take;
+release the button before starting another one.
+
+MIC captures the cleaned microphones, including any sound from the room and
+speakers. MONITOR captures the final digital stereo mix, including loops,
+samples, wave and FluidSynth. Files-mode deletion gestures remain unchanged.
+
+The input is polled in the MIDI thread every 5 ms and debounced for 20 ms by
+default, adding a small edge delay. A button held during startup is ignored until
+released. A GPIO read failure closes the active take. A disconnected open switch
+wire reads as released through the pull-up. GPIO open/permission failures are
+logged and leave playback working; fix the input and restart the service.
+
+Defaults apply even when your existing `/etc/music-box/music-box.conf` lacks the
+new keys. To override them:
+
+```ini
+record_button_enabled=true
+record_button_chip=/dev/gpiochip0
+record_button_line=26
+record_button_active_low=true
+record_button_debounce_ms=20
+```
+
+The implementation uses the Linux GPIO character-device v2 API (kernel 5.10+),
+without a new library dependency. Current Pi OS Bookworm/Trixie supports it;
+legacy 4.19 kernels need upgrading for this button feature. The installer adds
+the service user to the `gpio` group when available. To diagnose wiring/access:
+
+```bash
+ls -l /dev/gpiochip*
+id
+journalctl -u music-box -b --no-pager
+```
+
+Set `record_button_enabled=false` on a development machine without GPIO.
 
 ### Pad mode
 
@@ -174,8 +210,8 @@ Loops and samples continue underneath.
 | K6 | Linear amp release, logarithmic 20 ms–4 s |
 
 The controls reuse the configured `loop_select_cc`, `sample_select_cc`,
-`trim_start_cc`, and `trim_end_cc`. K3 edits the waveform rather than toggling
-monitor recording in this mode. Notes have a fixed 5 ms attack. Filter changes
+`trim_start_cc`, and `trim_end_cc`. K3 edits the waveform in this mode; the GPIO button can still record it
+when MONITOR was selected in sampler mode. Notes have a fixed 5 ms attack. Filter changes
 are smoothed; square and saw discontinuities use PolyBLEP antialiasing.
 
 The OLED updates as controls move. It shows the filtered waveform at middle C
@@ -262,23 +298,14 @@ mode_cc_hysteresis=2
 
 `max_sample_seconds` allocates sixteen stereo buffers of that length at startup.
 Loop tracks reference assigned sample storage, so they do not duplicate it.
-The total is `16 x max_sample_seconds x 384 kB` at 48 kHz — about 61 MB with
-the shipped value. The startup banner prints the figure.
-`pad_hold_milliseconds` is the line between
-triggering a sample and recording a new one, and it also sizes the pre-roll, so
-lowering it makes the gesture snappier while raising it costs a little more
-memory. The hold is timed on the MIDI thread at 5 ms resolution. Setting
-`mode_control_enabled=false` pins the box to wave mode.
+The total is `16 x max_sample_seconds x 384 kB` at 48 kHz — about 369 MB with
+the shipped 60-second value. The startup banner prints the figure.
+`pad_hold_milliseconds` now controls loop assignment and Files deletion only.
+Sampler pads never use hold gestures. Setting `mode_control_enabled=false` pins
+the box to wave mode; recording then defaults to MIC.
 
-`quantize` applies to loop mode only. Sampler and monitor recording are always
-unquantized. Outside wave mode, move K3 in either direction to start capturing the
-final speaker mix into the first empty sampler slot; pause, then move K3 again
-in either direction to stop. A continuous sweep is one gesture, not many
-toggles. The OLED shows `REC MON Sx` across mode changes. The completed take is
-selected for K4/K5/K6 trimming and can be assigned to a loop like any
-microphone recording. Music Box refuses to start when all sample slots are
-occupied rather than overwriting a take. Microphone recording remains
-available only in sampler mode by holding its destination pad.
+`quantize` applies to loops only. Both GPIO recording sources are unquantized.
+The GPIO button replaces the previous K3 recording toggle in every mode.
 
 Factory MPD218 presets vary here too. Confirm which controller knob 2 sends
 with `aseqdump -p MPD218`, and keep `mode_cc` and `volume_cc` distinct.
@@ -302,8 +329,7 @@ status text, and the beat runs as a rail of four dots down the right edge with
 the current one filled. Each column then gets the panel's full height: the pad
 cells are square, and mode, tempo and the global record/source state each get
 their own line instead of sharing one row. `REC MIC Sx` identifies a sampler
-pad-hold recording; `REC MON Sx` remains visible while monitor capture is active (wave mode
-uses a compact `REC MON` header above the waveform).
+button recording; `REC MON Sx` identifies monitor capture in every mode, including the wave header.
 
 The major column gutters and outer margins are 3 pixels, while the square pad
 cells use a tighter 2-pixel horizontal gap. The dots share the map's row pitch,

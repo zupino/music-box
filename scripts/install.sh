@@ -125,6 +125,9 @@ cat > /etc/security/limits.d/95-music-box.conf <<'LIMITS'
 LIMITS
 
 usermod -a -G audio "$MUSIC_BOX_USER"
+if getent group gpio > /dev/null 2>&1; then
+    usermod -a -G gpio "$MUSIC_BOX_USER"
+fi
 if getent group i2c > /dev/null 2>&1; then
     usermod -a -G i2c "$MUSIC_BOX_USER"
 fi

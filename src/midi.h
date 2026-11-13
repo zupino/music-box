@@ -5,6 +5,7 @@
 #include "config.h"
 #include "rt_queue.h"
 #include "volume.h"
+#include "record_button.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -24,17 +25,15 @@ typedef struct {
     /* Pads whose Note On went to the synthesizer, so the matching Note Off
        follows it even if the mode knob moves while the pad is down. */
     bool pad_forwarded[MUSIC_BOX_LOOP_COUNT];
-    uint8_t pad_recording_source[MUSIC_BOX_LOOP_COUNT];
-    bool monitor_modifier_down;
     /* Last semantic value sent for each continuous editor. MIDI controllers
        commonly repeat CC values, which must not crowd pad gestures out of the
        real-time queue. */
     uint8_t last_control_value[4];
     bool control_value_sent[4];
-    /* K3 is an absolute pot. A burst of adjacent CC values is one physical
-       movement and therefore one monitor-recording toggle. */
-    uint64_t monitor_knob_last_milliseconds;
     MusicBoxMode mode;
+    MusicBoxRecordButton record_button;
+    bool record_button_command_pressed;
+    MusicBoxRecordingSource selected_recording_source;
 } MusicBoxMidi;
 
 bool music_box_midi_start(MusicBoxMidi *midi,

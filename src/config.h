@@ -25,8 +25,13 @@ typedef struct {
     uint32_t max_loop_seconds;
     uint32_t max_sample_seconds;
 
-    /* Pads held at least this long arm a sampler recording. */
+    /* Hold threshold for loop assignment and Files deletion. */
     uint32_t pad_hold_milliseconds;
+    bool record_button_enabled;
+    char record_button_chip[MUSIC_BOX_NAME_LENGTH];
+    uint32_t record_button_line;
+    bool record_button_active_low;
+    uint32_t record_button_debounce_ms;
     bool mode_control_enabled;
     uint8_t mode_cc;
     /* Half-width of the dead band around the mode knob's midpoint, in CC

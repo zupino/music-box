@@ -117,6 +117,11 @@ void music_box_config_defaults(MusicBoxConfig *config)
     config->max_loop_seconds = 30u;
     config->max_sample_seconds = 10u;
     config->pad_hold_milliseconds = 400u;
+    config->record_button_enabled = true;
+    strcpy(config->record_button_chip, "/dev/gpiochip0");
+    config->record_button_line = 26u;
+    config->record_button_active_low = true;
+    config->record_button_debounce_ms = 20u;
     config->mode_control_enabled = true;
     config->mode_cc = 9u;
     config->mode_cc_hysteresis = 2u;
@@ -246,7 +251,19 @@ bool music_box_config_load(MusicBoxConfig *config, const char *path)
         const char *value = trim(equals + 1);
         unsigned long unsigned_value = 0u;
         float float_value = 0.0f;
-        if (strcmp(key, "loop_notes") == 0) {
+        if (strcmp(key, "record_button_enabled") == 0) {
+            valid = parse_bool(value, &config->record_button_enabled);
+        } else if (strcmp(key, "record_button_chip") == 0) {
+            valid = copy_name(config->record_button_chip, value);
+        } else if (strcmp(key, "record_button_line") == 0) {
+            valid = parse_unsigned(value, &unsigned_value) && unsigned_value <= 1023u;
+            config->record_button_line = (uint32_t)unsigned_value;
+        } else if (strcmp(key, "record_button_active_low") == 0) {
+            valid = parse_bool(value, &config->record_button_active_low);
+        } else if (strcmp(key, "record_button_debounce_ms") == 0) {
+            valid = parse_unsigned(value, &unsigned_value) && unsigned_value >= 1u && unsigned_value <= 200u;
+            config->record_button_debounce_ms = (uint32_t)unsigned_value;
+        } else if (strcmp(key, "loop_notes") == 0) {
             valid = parse_loop_notes(value, config->loop_notes);
         } else if (strcmp(key, "max_loop_seconds") == 0) {
             valid = parse_unsigned(value, &unsigned_value) && unsigned_value >= 1u && unsigned_value <= 600u;

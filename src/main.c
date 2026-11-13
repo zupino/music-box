@@ -107,7 +107,8 @@ static void print_event(const MusicBoxEvent *event, uint32_t sample_rate)
         printf("Sample %u: deleted\n", slot);
         break;
     case MUSIC_BOX_EVENT_PAD_PROGRAM_CHANGED:
-        printf("Pad SoundFont program: %llu (zero-based)\n",
+        printf("Recording: GPIO button, sampler K3 selects MIC/MON (default MIC)\n");
+    printf("Pad SoundFont program: %llu (zero-based)\n",
                (unsigned long long)event->value);
         break;
     default:
@@ -201,9 +202,10 @@ int main(int argc, char **argv)
         printf("Display: not running (%s)\n",
                config.display_enabled ? "initialization failed" : "disabled in config");
     const size_t pads = music_box_config_mapped_pads(&config);
-    printf("Pads: %zu of %u mapped, hold %u ms to record a sample\n",
+    printf("Pads: %zu of %u mapped, hold %u ms to assign loops or delete in Files\n",
            pads, (unsigned int)MUSIC_BOX_LOOP_COUNT,
            (unsigned int)config.pad_hold_milliseconds);
+    printf("Recording: GPIO button, sampler K3 selects MIC/MON (default MIC)\n");
     printf("Pad SoundFont program: %u (zero-based), melodic bank 0\n",
            (unsigned int)config.soundfont_program);
     /* Sampler buffers are reserved up front; loop tracks reference them. */

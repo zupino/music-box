@@ -35,7 +35,7 @@ static void queue_pad_command(MusicBoxMidi *midi, MusicBoxCommandType type, uint
 {
     const MusicBoxCommand command = {.type = type, .slot = slot, .mode = 0u,
                                      .value = 0u,
-                                     .recording_source = midi->pad_recording_source[slot],
+                                     .recording_source = 0u,
                                      .tempo_millibpm = 0u};
     if (!music_box_command_queue_push(midi->commands, &command))
         fprintf(stderr, "MIDI command queue full; event dropped\n");
@@ -48,11 +48,6 @@ static bool queue_control_command(MusicBoxMidi *midi, const snd_seq_event_t *eve
     const int raw = event->data.control.value;
     if (raw < 0 || raw > 127) return false;
 
-    if (midi->config.monitor_modifier_enabled &&
-        cc == (unsigned int)midi->config.monitor_modifier_cc) {
-        midi->monitor_modifier_down = raw >= 64;
-        return true;
-    }
     MusicBoxCommand command = {.slot = 0u, .mode = 0u, .value = (uint8_t)raw,
                                .recording_source = 0u, .tempo_millibpm = 0u};
     unsigned int editor = 4u;
@@ -71,17 +66,15 @@ static bool queue_control_command(MusicBoxMidi *midi, const snd_seq_event_t *eve
         }
     }
     if (cc == (unsigned int)midi->config.loop_select_cc) {
-        const uint64_t now = monotonic_milliseconds();
-        /* An absolute knob emits a value for every small step. Treat values
-           less than 200 ms apart as one movement, so a sweep toggles once
-           rather than starting and stopping repeatedly. */
-        if (midi->monitor_knob_last_milliseconds == 0u ||
-            now - midi->monitor_knob_last_milliseconds >= 200u) {
-            command.type = MUSIC_BOX_COMMAND_TOGGLE_MONITOR_RECORDING;
-            if (!music_box_command_queue_push(midi->commands, &command))
-                fprintf(stderr, "MIDI command queue full; monitor toggle dropped\n");
-        }
-        midi->monitor_knob_last_milliseconds = now;
+        if (midi->mode != MUSIC_BOX_MODE_SAMPLER) return true;
+        MusicBoxRecordingSource source = midi->selected_recording_source;
+        if (raw <= 59) source = MUSIC_BOX_RECORD_MICROPHONE;
+        else if (raw >= 68) source = MUSIC_BOX_RECORD_MONITOR;
+        if (source == midi->selected_recording_source) return true;
+        command.type = MUSIC_BOX_COMMAND_SET_RECORDING_SOURCE;
+        command.recording_source = (uint8_t)source;
+        if (music_box_command_queue_push(midi->commands, &command))
+            midi->selected_recording_source = source;
         return true;
     }
     if (midi->config.loop_panic_enabled &&
@@ -103,6 +96,10 @@ static bool queue_control_command(MusicBoxMidi *midi, const snd_seq_event_t *eve
         if (midi->mode != MUSIC_BOX_MODE_SAMPLER) return true;
         command.type = MUSIC_BOX_COMMAND_SET_TRIM_END;
         editor = 3u;
+    } else if (midi->config.monitor_modifier_enabled &&
+               cc == (unsigned int)midi->config.monitor_modifier_cc) {
+        /* Consume the retired modifier for compatibility; it cannot record. */
+        return true;
     } else {
         return false;
     }
@@ -119,9 +116,8 @@ static bool queue_control_command(MusicBoxMidi *midi, const snd_seq_event_t *eve
 }
 
 /*
- * A pad that is still down after the hold threshold arms a sampler recording.
- * The gesture has to be reported while the pad is held rather than on release,
- * so it is timed here instead of waiting for the Note Off.
+ * Holds are used only for loop assignment and Files deletion. Sampler pads
+ * are playback-only, including when held.
  */
 static void check_pad_holds(MusicBoxMidi *midi, uint64_t now)
 {
@@ -216,9 +212,6 @@ static void handle_event(MusicBoxMidi *midi, snd_seq_t *sequencer, int output_po
             midi->pad_hold_sent[slot] = false;
             midi->pad_press_milliseconds[slot] = monotonic_milliseconds();
             midi->pad_forwarded[slot] = forward;
-            midi->pad_recording_source[slot] = midi->monitor_modifier_down
-                ? (uint8_t)MUSIC_BOX_RECORD_MONITOR
-                : (uint8_t)MUSIC_BOX_RECORD_MICROPHONE;
         } else {
             forward = midi->pad_forwarded[slot];
             midi->pad_forwarded[slot] = false;
@@ -226,7 +219,6 @@ static void handle_event(MusicBoxMidi *midi, snd_seq_t *sequencer, int output_po
         /* Only a looping or sampling pad needs its hold timed. */
         midi->pad_held[slot] = pressed &&
             (midi->mode == MUSIC_BOX_MODE_LOOP ||
-             midi->mode == MUSIC_BOX_MODE_SAMPLER ||
              midi->mode == MUSIC_BOX_MODE_FILES);
         queue_pad_command(midi, pressed ? MUSIC_BOX_COMMAND_PAD_PRESS : MUSIC_BOX_COMMAND_PAD_RELEASE, (uint8_t)slot);
         if (!forward) return;
@@ -317,6 +309,19 @@ static void select_soundfont_program(snd_seq_t *sequencer, int output_port,
     }
 }
 
+/* GPIO and ALSA share this producer; release retries cannot be lost to a full queue. */
+static void poll_record_button(MusicBoxMidi *midi, uint64_t now)
+{
+    music_box_record_button_poll(&midi->record_button, now);
+    if (midi->record_button.pressed == midi->record_button_command_pressed) return;
+    const MusicBoxCommand command = {
+        .type = midi->record_button.pressed ? MUSIC_BOX_COMMAND_RECORD_BUTTON_PRESS
+                                         : MUSIC_BOX_COMMAND_RECORD_BUTTON_RELEASE,
+        .recording_source = (uint8_t)midi->selected_recording_source};
+    if (music_box_command_queue_push(midi->commands, &command))
+        midi->record_button_command_pressed = midi->record_button.pressed;
+}
+
 static void *midi_thread(void *argument)
 {
     MusicBoxMidi *midi = argument;
@@ -337,6 +342,7 @@ static void *midi_thread(void *argument)
         atomic_store(&midi->running, false);
         return NULL;
     }
+    (void)music_box_record_button_open(&midi->record_button, &midi->config);
     uint64_t next_connection_scan = 0u;
     while (atomic_load_explicit(&midi->running, memory_order_acquire)) {
         const uint64_t now = monotonic_milliseconds();
@@ -359,12 +365,14 @@ static void *midi_thread(void *argument)
         }
         /* The 5 ms poll is the resolution of the hold threshold; the recording
            itself still starts on an exact transport boundary. */
+        poll_record_button(midi, monotonic_milliseconds());
         check_pad_holds(midi, monotonic_milliseconds());
         if (event_count < 64u) {
             const struct timespec pause = {.tv_sec = 0, .tv_nsec = 5000000};
             nanosleep(&pause, NULL);
         }
     }
+    music_box_record_button_close(&midi->record_button);
     snd_seq_close(sequencer);
     return NULL;
 }

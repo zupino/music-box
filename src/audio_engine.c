@@ -34,12 +34,12 @@ static void emit_beat_event(MusicBoxAudioEngine *engine)
     (void)music_box_event_queue_push(engine->events, &event);
 }
 
-static void select_completed_monitor_recording(MusicBoxAudioEngine *engine)
+static void select_completed_button_recording(MusicBoxAudioEngine *engine)
 {
-    if (engine->monitor_recording_slot >= MUSIC_BOX_LOOP_COUNT) return;
-    const uint8_t slot = engine->monitor_recording_slot;
+    if (engine->button_recording_slot >= MUSIC_BOX_LOOP_COUNT) return;
+    const uint8_t slot = engine->button_recording_slot;
     if (engine->sampler_bank.slots[slot].state == MUSIC_BOX_LOOP_RECORDING) return;
-    engine->monitor_recording_slot = UINT8_MAX;
+    engine->button_recording_slot = UINT8_MAX;
     if (engine->sampler_bank.slots[slot].recorded_frames == 0u) return;
     engine->selected_sample = slot;
     (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
@@ -171,50 +171,8 @@ static void route_pad_command(MusicBoxAudioEngine *engine, const MusicBoxCommand
         return;
     }
 
-    if (target == MUSIC_BOX_MODE_SAMPLER &&
-        command->type == MUSIC_BOX_COMMAND_PAD_PRESS) {
-        engine->pad_long_gesture[command->slot] = false;
-        /* Short taps may play samples into an active monitor take, but must not
-           switch that take back to the microphone. */
-        if (engine->monitor_recording_slot >= MUSIC_BOX_LOOP_COUNT) {
-            engine->recording_source = (MusicBoxRecordingSource)command->recording_source;
-            music_box_loop_bank_set_recording_source(&engine->sampler_bank,
-                                                     engine->recording_source);
-        }
-    }
-
-    switch (command->type) {
-    case MUSIC_BOX_COMMAND_PAD_PRESS:
+    if (target == MUSIC_BOX_MODE_SAMPLER && command->type == MUSIC_BOX_COMMAND_PAD_PRESS)
         music_box_loop_bank_pad_press(bank, command->slot, &engine->transport);
-        break;
-    case MUSIC_BOX_COMMAND_PAD_HOLD:
-        if (atomic_load_explicit(&engine->persistence_busy,
-                                 memory_order_acquire))
-            break;
-        if (target == MUSIC_BOX_MODE_SAMPLER &&
-            engine->monitor_recording_slot < MUSIC_BOX_LOOP_COUNT)
-            break;
-        engine->pad_long_gesture[command->slot] = true;
-        music_box_loop_bank_pad_hold(bank, command->slot, &engine->transport);
-        break;
-    case MUSIC_BOX_COMMAND_PAD_RELEASE:
-    default:
-        music_box_loop_bank_pad_release(bank, command->slot, &engine->transport);
-        /* A completed recording becomes the trim target immediately. Tapping
-           another sample for playback must not silently change the K4 target. */
-        if (target == MUSIC_BOX_MODE_SAMPLER &&
-            engine->pad_long_gesture[command->slot] &&
-            bank->slots[command->slot].recorded_frames > 0u) {
-            engine->pad_long_gesture[command->slot] = false;
-            engine->selected_sample = command->slot;
-            (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
-                .type = MUSIC_BOX_EVENT_SAMPLE_SELECTED,
-                .slot = command->slot,
-                .bank = (uint8_t)MUSIC_BOX_MODE_SAMPLER,
-                .value = command->slot});
-        }
-        break;
-    }
 }
 
 static void process_commands(MusicBoxAudioEngine *engine)
@@ -306,36 +264,42 @@ static void process_commands(MusicBoxAudioEngine *engine)
                 }
             }
             break;
-        case MUSIC_BOX_COMMAND_TOGGLE_MONITOR_RECORDING:
-            if (atomic_load_explicit(&engine->persistence_busy,
-                                     memory_order_acquire))
-                break;
-            if (engine->monitor_recording_slot < MUSIC_BOX_LOOP_COUNT) {
-                const uint8_t slot = engine->monitor_recording_slot;
-                (void)music_box_loop_bank_finish_recording(&engine->sampler_bank,
-                                                           slot);
-                select_completed_monitor_recording(engine);
-            } else {
-                const int slot = music_box_loop_bank_start_monitor_recording(
-                    &engine->sampler_bank, &engine->transport);
-                if (slot >= 0) {
-                    engine->recording_source = MUSIC_BOX_RECORD_MONITOR;
-                    engine->monitor_recording_slot = (uint8_t)slot;
-                } else if (slot == -1) {
-                    (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
-                        .type = MUSIC_BOX_EVENT_SAMPLE_BANK_FULL,
-                        .slot = 0u,
-                        .bank = (uint8_t)MUSIC_BOX_MODE_SAMPLER,
-                        .value = 0u});
-                } else {
-                    (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
-                        .type = MUSIC_BOX_EVENT_RECORDING_BUSY,
-                        .slot = 0u,
-                        .bank = (uint8_t)MUSIC_BOX_MODE_SAMPLER,
-                        .value = 0u});
-                }
+        case MUSIC_BOX_COMMAND_SET_RECORDING_SOURCE:
+            if (command.recording_source <= MUSIC_BOX_RECORD_MONITOR) {
+                engine->selected_recording_source = (MusicBoxRecordingSource)command.recording_source;
+                (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
+                    .type = MUSIC_BOX_EVENT_RECORDING_SOURCE_CHANGED,
+                    .bank = MUSIC_BOX_MODE_SAMPLER, .value = command.recording_source});
             }
             break;
+        case MUSIC_BOX_COMMAND_RECORD_BUTTON_RELEASE:
+            if (engine->button_recording_slot < MUSIC_BOX_LOOP_COUNT) {
+                (void)music_box_loop_bank_finish_recording(&engine->sampler_bank,
+                                                           engine->button_recording_slot);
+                select_completed_button_recording(engine);
+            }
+            break;
+        case MUSIC_BOX_COMMAND_RECORD_BUTTON_PRESS: {
+            if (atomic_load_explicit(&engine->persistence_busy, memory_order_acquire) ||
+                engine->button_recording_slot < MUSIC_BOX_LOOP_COUNT) {
+                (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
+                    .type = MUSIC_BOX_EVENT_RECORDING_BUSY, .bank = MUSIC_BOX_MODE_SAMPLER});
+                break;
+            }
+            if (command.recording_source > MUSIC_BOX_RECORD_MONITOR) break;
+            const MusicBoxRecordingSource source = (MusicBoxRecordingSource)command.recording_source;
+            const int slot = music_box_loop_bank_start_recording(&engine->sampler_bank,
+                                                                 &engine->transport, source);
+            if (slot >= 0) {
+                engine->recording_source = source;
+                engine->button_recording_slot = (uint8_t)slot;
+            } else {
+                (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
+                    .type = slot == -1 ? MUSIC_BOX_EVENT_SAMPLE_BANK_FULL : MUSIC_BOX_EVENT_RECORDING_BUSY,
+                    .bank = MUSIC_BOX_MODE_SAMPLER});
+            }
+            break;
+        }
         case MUSIC_BOX_COMMAND_STOP_ALL_LOOPS:
             music_box_loop_bank_stop_all(&engine->loop_bank);
             break;
@@ -412,7 +376,7 @@ static int audio_process(jack_nframes_t frame_count, void *argument)
         music_box_transport_advance(&engine->transport);
     }
     /* The bank also closes a take automatically at max_sample_seconds. */
-    select_completed_monitor_recording(engine);
+    select_completed_button_recording(engine);
     return 0;
 }
 
@@ -453,7 +417,7 @@ bool music_box_audio_engine_init(MusicBoxAudioEngine *engine,
         return false;
     }
     engine->mode = MUSIC_BOX_DEFAULT_MODE;
-    engine->monitor_recording_slot = UINT8_MAX;
+    engine->button_recording_slot = UINT8_MAX;
     music_box_melody_init(&engine->melody, events);
     music_box_wave_init(&engine->wave, jack_get_sample_rate(engine->client));
     const uint32_t sample_rate = jack_get_sample_rate(engine->client);
@@ -472,12 +436,10 @@ bool music_box_audio_engine_init(MusicBoxAudioEngine *engine,
     /* Sampler storage is reserved up front; loop tracks reference it. */
     if (!music_box_loop_bank_init(&engine->loop_bank, sample_rate, config->max_loop_seconds, config->quantize_mode,
                                   MUSIC_BOX_MODE_LOOP, 0u, events) ||
-        /* A sample is never quantized: it lasts exactly as long as its pad was
-           held, so it captures a spoken word or a hit rather than a bar. The
-           pre-roll covers the hold that precedes the recording gesture. */
+        /* Button recordings start immediately, without pad-hold pre-roll. */
         !music_box_loop_bank_init(&engine->sampler_bank, sample_rate, config->max_sample_seconds,
                                   MUSIC_BOX_QUANTIZE_OFF, MUSIC_BOX_MODE_SAMPLER,
-                                  config->pad_hold_milliseconds, events)) {
+                                  0u, events)) {
         fprintf(stderr,
                 "Cannot reserve the recording buffers: %u sample slots of %u s "
                 "need about %.0f MB at %u Hz. Lower max_sample_seconds in "

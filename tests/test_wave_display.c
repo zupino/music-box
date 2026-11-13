@@ -30,5 +30,20 @@ int main(void)
         assert(memcmp(before, d.pixels, sizeof(before)) != 0);
         memcpy(before, d.pixels, sizeof(before));
     }
-    puts("wave display and Files glyph tests passed");
+    memset(d.pixels, 0, sizeof(d.pixels));
+    draw_recording_source(&d);
+    memcpy(before, d.pixels, sizeof(before));
+    MusicBoxEvent source = {.type = MUSIC_BOX_EVENT_RECORDING_SOURCE_CHANGED,
+        .bank = MUSIC_BOX_MODE_SAMPLER, .value = MUSIC_BOX_RECORD_MONITOR};
+    music_box_display_handle_event(&d, &source);
+    draw_recording_source(&d);
+    assert(memcmp(before, d.pixels, sizeof(before)) != 0);
+    d.recording_slots[MUSIC_BOX_MODE_SAMPLER] = 1;
+    d.blink_on = false;
+    draw_recording_source(&d);
+    for (unsigned int x = 110; x < 118; ++x) assert(d.pixels[x + 3*128] == 0);
+    source.type = MUSIC_BOX_EVENT_RECORD_CANCELLED;
+    music_box_display_handle_event(&d, &source);
+    assert(d.recording_slots[MUSIC_BOX_MODE_SAMPLER] == 0);
+    puts("wave display, source icons and Files glyph tests passed");
 }

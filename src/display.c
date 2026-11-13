@@ -288,7 +288,9 @@ static void draw_status_column(MusicBoxDisplay *display)
     /* With sixteen pads the state has to name the pad it belongs to. */
     char state[16] = "";
     const uint16_t recording = all_recording_slots(display);
-    if (recording != 0u)
+    if (display->recording_notice_until > monotonic_milliseconds())
+        (void)snprintf(state, sizeof(state), "%s", display->recording_bank_full ? "FULL" : "BUSY");
+    else if (recording != 0u)
         (void)snprintf(state, sizeof(state), "REC %s S%u",
                        display->recording_source == MUSIC_BOX_RECORD_MONITOR
                            ? "MON" : "MIC",
@@ -329,7 +331,7 @@ static void draw_trim_screen(MusicBoxDisplay *display)
 
     const unsigned int x = 2u;
     const unsigned int y = 17u;
-    const unsigned int width = MUSIC_BOX_DISPLAY_WIDTH - 4u;
+    const unsigned int width = 104u;
     draw_rectangle(display, x, y, width, 11u);
     const unsigned int inner = width - 4u;
     const unsigned int start = (inner * display->trim_start) / 127u;
@@ -361,8 +363,13 @@ static void draw_wave_screen(MusicBoxDisplay *display)
 {
     static const char *const names[] = {"SIN", "TRI", "SQR", "SAW"};
     char text[24];
-    (void)snprintf(text, sizeof(text), "%s %s", all_recording_slots(display) ? "REC MON" : "WAVE",
-                   names[display->wave_parameters[0] / 32u]);
+    const uint16_t recording = all_recording_slots(display);
+    if (recording)
+        (void)snprintf(text, sizeof(text), "REC %s S%u",
+            display->recording_source == MUSIC_BOX_RECORD_MONITOR ? "MON" : "MIC",
+            first_slot(recording));
+    else
+        (void)snprintf(text, sizeof(text), "WAVE %s", names[display->wave_parameters[0] / 32u]);
     draw_text(display, 2u, 0u, text);
     MusicBoxWave preview;
     music_box_wave_init(&preview, 48000u);
@@ -402,18 +409,39 @@ static void draw_wave_screen(MusicBoxDisplay *display)
     draw_text(display, 2u, 25u, text);
 }
 
+/* Eight-pixel source badge in the free area left of the beat rail. */
+static void draw_recording_source(MusicBoxDisplay *display)
+{
+    for (unsigned int x = 110u; x < 118u; ++x)
+        for (unsigned int y = 24u; y < 32u; ++y)
+            display->pixels[x + (y / 8u) * MUSIC_BOX_DISPLAY_WIDTH] &=
+                (uint8_t)~(1u << (y % 8u));
+    const bool recording = all_recording_slots(display) != 0u;
+    if (recording && !display->blink_on) return;
+    static const uint8_t microphone[8] = {0x18,0x3c,0x3c,0x3c,0x5a,0x3c,0x18,0x3c};
+    static const uint8_t speaker[8] = {0x08,0x18,0xb8,0xb8,0xb8,0xb8,0x18,0x08};
+    const MusicBoxRecordingSource source = recording ? display->recording_source
+                                                    : display->selected_recording_source;
+    const uint8_t *icon = source == MUSIC_BOX_RECORD_MONITOR ? speaker : microphone;
+    for (unsigned int y = 0; y < 8u; ++y)
+        for (unsigned int x = 0; x < 8u; ++x)
+            if ((icon[y] & (1u << x)) != 0u) set_pixel(display, 110u + x, 24u + y);
+}
+
 static bool refresh(MusicBoxDisplay *display)
 {
     if (!display->enabled) return true;
     memset(display->pixels, 0, sizeof(display->pixels));
     /* Source confirmation is most important at the imprecise K3 toggle, so a
        temporary trim or volume overlay must never hide an active recording. */
-    if (display->mode == MUSIC_BOX_MODE_WAVE && !display->volume_visible) draw_wave_screen(display);
+    if (display->recording_notice_until > monotonic_milliseconds()) draw_status_screen(display);
+    else if (display->mode == MUSIC_BOX_MODE_WAVE && !display->volume_visible) draw_wave_screen(display);
     else if (all_recording_slots(display) != 0u) draw_status_screen(display);
     else if (display->volume_visible) draw_volume_screen(display);
     else if (display->trim_visible) draw_trim_screen(display);
     else draw_status_screen(display);
     draw_beat_rail(display);
+    draw_recording_source(display);
 
     const uint8_t position[] = {0x21, 0x00, 0x7f, 0x22, 0x00, 0x03};
     return send_bytes(display->fd, 0x00u, position, sizeof(position)) &&
@@ -510,6 +538,7 @@ void music_box_display_handle_event(MusicBoxDisplay *display,
         display->blink_on = true;
         break;
     case MUSIC_BOX_EVENT_RECORD_STARTED:
+        display->recording_notice_until = 0u;
         display->recording_source = (MusicBoxRecordingSource)event->value;
         display->armed_slots[bank] &= clear;
         display->recording_slots[bank] |= bit;
@@ -542,6 +571,13 @@ void music_box_display_handle_event(MusicBoxDisplay *display,
     case MUSIC_BOX_EVENT_SLOT_STARTED:
         display->playing_slots[bank] |= bit;
         break;
+    case MUSIC_BOX_EVENT_RECORD_CANCELLED:
+        display->recording_slots[bank] &= clear;
+        display->armed_slots[bank] &= clear;
+        break;
+    case MUSIC_BOX_EVENT_RECORDING_SOURCE_CHANGED:
+        display->selected_recording_source = (MusicBoxRecordingSource)event->value;
+        break;
     case MUSIC_BOX_EVENT_SLOT_FINISHED:
         display->playing_slots[bank] &= clear;
         break;
@@ -567,9 +603,12 @@ void music_box_display_handle_event(MusicBoxDisplay *display,
         break;
     case MUSIC_BOX_EVENT_SAMPLE_TRIMMED:
     case MUSIC_BOX_EVENT_SAMPLE_ASSIGN_FAILED:
+        return;
     case MUSIC_BOX_EVENT_SAMPLE_BANK_FULL:
     case MUSIC_BOX_EVENT_RECORDING_BUSY:
-        return;
+        display->recording_bank_full = event->type == MUSIC_BOX_EVENT_SAMPLE_BANK_FULL;
+        display->recording_notice_until = monotonic_milliseconds() + 1500u;
+        break;
     case MUSIC_BOX_EVENT_SAMPLE_DELETED:
         display->loaded_slots[MUSIC_BOX_MODE_SAMPLER] &= clear;
         display->playing_slots[MUSIC_BOX_MODE_SAMPLER] &= clear;
@@ -613,6 +652,10 @@ void music_box_display_tick(MusicBoxDisplay *display)
 {
     if (!display->enabled) return;
     const uint64_t now = monotonic_milliseconds();
+    if (display->recording_notice_until && now >= display->recording_notice_until) {
+        display->recording_notice_until = 0u;
+        display->dirty = true;
+    }
     if (display->volume_visible) {
         if (now >= display->volume_hide_at_milliseconds) {
             display->volume_visible = false;

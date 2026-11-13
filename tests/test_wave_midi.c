@@ -37,7 +37,36 @@ int main(void)
         assert(command.slot == p && command.value == 100);
         assert(!music_box_command_queue_pop(&queue, &command));
     }
-    assert(midi.monitor_knob_last_milliseconds == 0);
+    midi.mode = MUSIC_BOX_MODE_SAMPLER;
+    snd_seq_event_t source = {0};
+    source.type = SND_SEQ_EVENT_CONTROLLER;
+    source.data.control.param = midi.config.loop_select_cc;
+    source.data.control.value = 127;
+    assert(queue_control_command(&midi, &source));
+    MusicBoxCommand c;
+    assert(music_box_command_queue_pop(&queue, &c));
+    assert(c.type == MUSIC_BOX_COMMAND_SET_RECORDING_SOURCE && c.recording_source == 1);
+    source.data.control.value = 64;
+    assert(queue_control_command(&midi, &source));
+    assert(!music_box_command_queue_pop(&queue, &c));
+    midi.mode = MUSIC_BOX_MODE_MELODY;
+    source.data.control.value = 0;
+    assert(queue_control_command(&midi, &source));
+    assert(!music_box_command_queue_pop(&queue, &c));
+    assert(midi.selected_recording_source == MUSIC_BOX_RECORD_MONITOR);
+    /* If the command queue is full, a GPIO release is retried next poll. */
+    midi.record_button.fd = -1;
+    midi.record_button_command_pressed = true;
+    midi.record_button.pressed = false;
+    c.type = MUSIC_BOX_COMMAND_SET_TEMPO;
+    while (music_box_command_queue_push(&queue, &c)) {}
+    poll_record_button(&midi, 100);
+    assert(midi.record_button_command_pressed);
+    while (music_box_command_queue_pop(&queue, &c)) {}
+    poll_record_button(&midi, 105);
+    assert(!midi.record_button_command_pressed);
+    assert(music_box_command_queue_pop(&queue, &c));
+    assert(c.type == MUSIC_BOX_COMMAND_RECORD_BUTTON_RELEASE);
     /* Pad SoundFont notes use melodic channel 1, and their Note Off follows
        them there even if K2 moves to wave while the pad is held. */
     midi.mode = MUSIC_BOX_MODE_PAD;

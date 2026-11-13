@@ -132,6 +132,9 @@ void music_box_loop_bank_set_recording_source(MusicBoxLoopBank *bank,
 /* Starts an immediate, pre-roll-free monitor take in the first empty sampler
    slot. Returns -1 when no slot is available and -2 when another recording is
    already active. */
+/* Starts a button take without pre-roll in the first free slot. */
+int music_box_loop_bank_start_recording(MusicBoxLoopBank *bank,
+    const MusicBoxTransport *transport, MusicBoxRecordingSource source);
 int music_box_loop_bank_start_monitor_recording(MusicBoxLoopBank *bank,
                                                 const MusicBoxTransport *transport);
 bool music_box_loop_bank_finish_recording(MusicBoxLoopBank *bank, uint8_t slot);
