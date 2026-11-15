@@ -63,7 +63,7 @@ fi
 if [ "$INSTALL_PACKAGES" -eq 1 ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y build-essential libjack-jackd2-dev libasound2-dev jackd2 fluidsynth alsa-utils git
+    apt-get install -y build-essential libjack-jackd2-dev libasound2-dev jackd2 fluidsynth alsa-utils git python3
     # The SoundFont is external data and is never copied into this repository.
     if apt-cache show fluid-soundfont-gm >/dev/null 2>&1; then
         apt-get install -y fluid-soundfont-gm
@@ -75,10 +75,13 @@ install -m 0755 "$ROOT_DIR/music-box" /usr/local/bin/music-box
 install -d -m 0755 /usr/local/libexec/music-box
 install -m 0755 "$ROOT_DIR/scripts/wait-for-wm8960" /usr/local/libexec/music-box/wait-for-wm8960
 install -m 0755 "$ROOT_DIR/scripts/start-fluidsynth" /usr/local/libexec/music-box/start-fluidsynth
+install -m 0755 "$ROOT_DIR/scripts/archive-sample.py" /usr/local/libexec/music-box/archive-sample.py
+install -m 0755 "$ROOT_DIR/scripts/bin-to-wave-converter.py" /usr/local/libexec/music-box/bin-to-wave-converter.py
 install -m 0755 "$ROOT_DIR/scripts/check-system.sh" /usr/local/bin/music-box-check
 
 install -d -m 0755 /etc/music-box
 install -d -o "$MUSIC_BOX_USER" -g audio -m 0755 /var/lib/music-box/session
+install -d -o "$MUSIC_BOX_USER" -g audio -m 0755 /var/lib/music-box/archive
 if [ ! -e /etc/music-box/music-box.conf ]; then
     install -m 0644 "$ROOT_DIR/config/music-box.conf" /etc/music-box/music-box.conf
 else

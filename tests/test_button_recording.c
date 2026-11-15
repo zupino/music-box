@@ -17,6 +17,7 @@ int main(void)
     e.commands = &commands; e.events = &events;
     e.button_recording_slot = UINT8_MAX;
     atomic_init(&e.persistence_busy, false);
+    atomic_init(&e.archive_busy, false);
     assert(music_box_transport_init(&e.transport, 100, 120000, 4));
     assert(music_box_loop_bank_init(&e.sampler_bank, 100, 1,
         MUSIC_BOX_QUANTIZE_OFF, MUSIC_BOX_MODE_SAMPLER, 0, &events));

@@ -61,6 +61,7 @@ static void set_mode(MusicBoxAudioEngine *engine, MusicBoxMode mode)
     if ((unsigned int)mode >= MUSIC_BOX_MODE_COUNT) return;
     if (mode == engine->mode) return;
     engine->mode = mode;
+    engine->files_prompt = false;
     const MusicBoxEvent event = {
         .type = MUSIC_BOX_EVENT_MODE_CHANGED,
         .slot = 0u,
@@ -90,6 +91,65 @@ static void report_pad_note(MusicBoxAudioEngine *engine,
     (void)music_box_event_queue_push(engine->events, &event);
 }
 
+static void files_event(MusicBoxAudioEngine *engine, MusicBoxEventType type,
+                        uint8_t slot, uint64_t value)
+{
+    (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
+        .type = type, .bank = MUSIC_BOX_MODE_FILES, .slot = slot, .value = value});
+}
+static void files_pad(MusicBoxAudioEngine *engine, const MusicBoxCommand *command)
+{
+    if (engine->mode != MUSIC_BOX_MODE_FILES) return;
+    if (atomic_load_explicit(&engine->persistence_busy, memory_order_acquire) ||
+        atomic_load_explicit(&engine->archive_busy, memory_order_acquire) ||
+        engine->button_recording_slot < MUSIC_BOX_LOOP_COUNT) {
+        if (command->type == MUSIC_BOX_COMMAND_PAD_PRESS)
+            files_event(engine, MUSIC_BOX_EVENT_FILES_NOTICE, 0u, 3u);
+        return;
+    }
+    if (command->type == MUSIC_BOX_COMMAND_PAD_PRESS) {
+        if (engine->files_prompt) {
+            if (engine->files_wait_release) return;
+            uint16_t mask = 0u;
+            for (uint8_t slot = 0u; slot < MUSIC_BOX_LOOP_COUNT; ++slot)
+                if ((engine->files_target == UINT8_MAX || engine->files_target == slot) &&
+                    engine->sampler_bank.slots[slot].recorded_frames > 0u)
+                    mask |= (uint16_t)(1u << slot);
+            engine->files_prompt = false;
+            files_event(engine, MUSIC_BOX_EVENT_FILES_PROMPT, 0u, 0u);
+            if (mask == 0u) {
+                files_event(engine, MUSIC_BOX_EVENT_FILES_NOTICE, 0u, 2u);
+                return;
+            }
+            if (command->slot % MUSIC_BOX_PAD_COLUMNS < 2u) {
+                atomic_store_explicit(&engine->archive_busy, true, memory_order_release);
+                const MusicBoxEvent request = {.type = MUSIC_BOX_EVENT_ARCHIVE_REQUEST,
+                    .bank = MUSIC_BOX_MODE_FILES, .value = mask};
+                if (!music_box_event_queue_push(engine->events, &request))
+                    atomic_store_explicit(&engine->archive_busy, false, memory_order_release);
+            } else {
+                for (uint8_t slot = 0u; slot < MUSIC_BOX_LOOP_COUNT; ++slot)
+                    if ((mask & (1u << slot)) != 0u)
+                        (void)music_box_loop_bank_delete_sample(&engine->sampler_bank, &engine->loop_bank, slot);
+                files_event(engine, MUSIC_BOX_EVENT_FILES_NOTICE, 0u, 4u);
+            }
+        } else {
+            engine->files_prompt = engine->files_wait_release = true;
+            engine->files_origin = engine->files_target = command->slot;
+            engine->files_deadline = engine->transport.frame_position + 10u * (uint64_t)engine->transport.sample_rate;
+            files_event(engine, MUSIC_BOX_EVENT_FILES_PROMPT, command->slot, 1u);
+        }
+    } else if (engine->files_prompt && command->slot == engine->files_origin) {
+        if (command->type == MUSIC_BOX_COMMAND_PAD_HOLD && engine->files_wait_release) {
+            engine->files_target = UINT8_MAX;
+            files_event(engine, MUSIC_BOX_EVENT_FILES_PROMPT, 0u, 2u);
+        } else if (command->type == MUSIC_BOX_COMMAND_PAD_RELEASE) {
+            engine->files_wait_release = false;
+            engine->files_deadline = engine->transport.frame_position + 10u * (uint64_t)engine->transport.sample_rate;
+        }
+    }
+}
+
 static void route_pad_command(MusicBoxAudioEngine *engine, const MusicBoxCommand *command)
 {
     if (command->slot >= MUSIC_BOX_LOOP_COUNT) return;
@@ -117,26 +177,7 @@ static void route_pad_command(MusicBoxAudioEngine *engine, const MusicBoxCommand
         return;
     }
     if (target == MUSIC_BOX_MODE_FILES) {
-        /* Release deletes one pad; holding until the normal threshold deletes
-           every recording. This delay prevents an attempted delete-all from
-           first deleting the pad under the performer's finger. */
-        if (atomic_load_explicit(&engine->persistence_busy,
-                                 memory_order_acquire))
-            return;
-        if (command->type == MUSIC_BOX_COMMAND_PAD_PRESS) {
-            engine->pad_long_gesture[command->slot] = false;
-        } else if (command->type == MUSIC_BOX_COMMAND_PAD_HOLD) {
-            engine->pad_long_gesture[command->slot] = true;
-            for (uint8_t slot = 0u; slot < MUSIC_BOX_LOOP_COUNT; ++slot)
-                (void)music_box_loop_bank_delete_sample(&engine->sampler_bank,
-                                                        &engine->loop_bank, slot);
-        } else if (!engine->pad_long_gesture[command->slot]) {
-            (void)music_box_loop_bank_delete_sample(&engine->sampler_bank,
-                                                    &engine->loop_bank,
-                                                    command->slot);
-        } else {
-            engine->pad_long_gesture[command->slot] = false;
-        }
+        files_pad(engine, command);
         return;
     }
     MusicBoxLoopBank *bank = bank_for_mode(engine, target);
@@ -177,6 +218,10 @@ static void route_pad_command(MusicBoxAudioEngine *engine, const MusicBoxCommand
 
 static void process_commands(MusicBoxAudioEngine *engine)
 {
+    if (engine->files_prompt && engine->transport.frame_position >= engine->files_deadline) {
+        engine->files_prompt = false;
+        files_event(engine, MUSIC_BOX_EVENT_FILES_PROMPT, 0u, 0u);
+    }
     MusicBoxCommand command;
     while (music_box_command_queue_pop(engine->commands, &command)) {
         switch (command.type) {
@@ -217,7 +262,8 @@ static void process_commands(MusicBoxAudioEngine *engine)
             break;
         }
         case MUSIC_BOX_COMMAND_SET_TRIM_START:
-            if (engine->mode != MUSIC_BOX_MODE_SAMPLER) break;
+            if (engine->mode != MUSIC_BOX_MODE_SAMPLER ||
+                atomic_load_explicit(&engine->archive_busy, memory_order_acquire)) break;
             music_box_loop_bank_set_trim(&engine->sampler_bank,
                                          engine->selected_sample, true,
                                          command.value);
@@ -241,7 +287,8 @@ static void process_commands(MusicBoxAudioEngine *engine)
             }
             break;
         case MUSIC_BOX_COMMAND_SET_TRIM_END:
-            if (engine->mode != MUSIC_BOX_MODE_SAMPLER) break;
+            if (engine->mode != MUSIC_BOX_MODE_SAMPLER ||
+                atomic_load_explicit(&engine->archive_busy, memory_order_acquire)) break;
             music_box_loop_bank_set_trim(&engine->sampler_bank,
                                          engine->selected_sample, false,
                                          command.value);
@@ -281,6 +328,7 @@ static void process_commands(MusicBoxAudioEngine *engine)
             break;
         case MUSIC_BOX_COMMAND_RECORD_BUTTON_PRESS: {
             if (atomic_load_explicit(&engine->persistence_busy, memory_order_acquire) ||
+                atomic_load_explicit(&engine->archive_busy, memory_order_acquire) ||
                 engine->button_recording_slot < MUSIC_BOX_LOOP_COUNT) {
                 (void)music_box_event_queue_push(engine->events, &(MusicBoxEvent){
                     .type = MUSIC_BOX_EVENT_RECORDING_BUSY, .bank = MUSIC_BOX_MODE_SAMPLER});
@@ -291,6 +339,8 @@ static void process_commands(MusicBoxAudioEngine *engine)
             const int slot = music_box_loop_bank_start_recording(&engine->sampler_bank,
                                                                  &engine->transport, source);
             if (slot >= 0) {
+                engine->files_prompt = false;
+                files_event(engine, MUSIC_BOX_EVENT_FILES_PROMPT, 0u, 0u);
                 engine->recording_source = source;
                 engine->button_recording_slot = (uint8_t)slot;
             } else {
@@ -410,6 +460,7 @@ bool music_box_audio_engine_init(MusicBoxAudioEngine *engine,
     engine->events = events;
     atomic_init(&engine->jack_shutdown, false);
     atomic_init(&engine->persistence_busy, false);
+    atomic_init(&engine->archive_busy, false);
     jack_status_t status = 0;
     engine->client = jack_client_open("music_box", JackNoStartServer, &status);
     if (engine->client == NULL) {

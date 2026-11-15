@@ -34,6 +34,9 @@ static const Glyph font[] = {
     {'C', {0x3e, 0x41, 0x41, 0x41, 0x22}},
     {'D', {0x7f, 0x41, 0x41, 0x22, 0x1c}},
     {'E', {0x7f, 0x49, 0x49, 0x49, 0x41}},
+    {'K', {0x7f, 0x08, 0x14, 0x22, 0x41}},
+    {'G', {0x3e, 0x41, 0x49, 0x49, 0x7a}},
+    {'?', {0x02, 0x01, 0x51, 0x09, 0x06}},
     {'F', {0x7f, 0x09, 0x09, 0x09, 0x01}},
     {'H', {0x7f, 0x08, 0x08, 0x08, 0x7f}},
     {'Q', {0x3e, 0x41, 0x51, 0x21, 0x5e}},
@@ -428,13 +431,32 @@ static void draw_recording_source(MusicBoxDisplay *display)
             if ((icon[y] & (1u << x)) != 0u) set_pixel(display, 110u + x, 24u + y);
 }
 
+static void draw_files_screen(MusicBoxDisplay *display)
+{
+    char title[24];
+    if (display->files_prompt) {
+        if (display->files_all) (void)snprintf(title, sizeof(title), "ALL SAMPLES?");
+        else (void)snprintf(title, sizeof(title), "S%u STORE OR DEL?", (unsigned int)display->files_slot + 1u);
+        draw_text(display, 2u, 0u, title);
+        draw_text(display, 2u, 12u, "LEFT STORE");
+        draw_text(display, 2u, 24u, "RIGHT DEL");
+    } else {
+        static const char *const messages[] = {"SAVE ERROR", "SAVED", "EMPTY", "BUSY", "DELETED", "SAVING"};
+        draw_text(display, 2u, 0u, "FILES");
+        draw_text(display, 2u, 12u, messages[display->files_notice]);
+        if (display->files_notice == 0u) draw_text(display, 2u, 24u, "CHECK LOG");
+    }
+}
+
 static bool refresh(MusicBoxDisplay *display)
 {
     if (!display->enabled) return true;
     memset(display->pixels, 0, sizeof(display->pixels));
     /* Source confirmation is most important at the imprecise K3 toggle, so a
        temporary trim or volume overlay must never hide an active recording. */
-    if (display->recording_notice_until > monotonic_milliseconds()) draw_status_screen(display);
+    if (display->mode == MUSIC_BOX_MODE_FILES && (display->files_prompt ||
+            display->files_saving || display->files_notice_until > monotonic_milliseconds())) draw_files_screen(display);
+    else if (display->recording_notice_until > monotonic_milliseconds()) draw_status_screen(display);
     else if (display->mode == MUSIC_BOX_MODE_WAVE && !display->volume_visible) draw_wave_screen(display);
     else if (all_recording_slots(display) != 0u) draw_status_screen(display);
     else if (display->volume_visible) draw_volume_screen(display);
@@ -571,6 +593,23 @@ void music_box_display_handle_event(MusicBoxDisplay *display,
     case MUSIC_BOX_EVENT_SLOT_STARTED:
         display->playing_slots[bank] |= bit;
         break;
+    case MUSIC_BOX_EVENT_FILES_PROMPT:
+        display->files_prompt = event->value != 0u;
+        display->files_all = event->value == 2u;
+        display->files_slot = event->slot;
+        display->files_notice_until = 0u;
+        break;
+    case MUSIC_BOX_EVENT_ARCHIVE_REQUEST:
+        display->files_prompt = false;
+        display->files_saving = true;
+        display->files_notice = 5u;
+        break;
+    case MUSIC_BOX_EVENT_FILES_NOTICE:
+        if (event->value > 5u) return;
+        display->files_notice = (uint8_t)event->value;
+        if (event->value != 3u) display->files_saving = false;
+        display->files_notice_until = monotonic_milliseconds() + 2500u;
+        break;
     case MUSIC_BOX_EVENT_RECORD_CANCELLED:
         display->recording_slots[bank] &= clear;
         display->armed_slots[bank] &= clear;
@@ -584,6 +623,7 @@ void music_box_display_handle_event(MusicBoxDisplay *display,
     case MUSIC_BOX_EVENT_MODE_CHANGED:
         if (event->value >= MUSIC_BOX_MODE_COUNT) return;
         display->mode = (MusicBoxMode)event->value;
+        display->files_prompt = false;
         display->trim_visible = false;
         break;
     case MUSIC_BOX_EVENT_TEMPO_CHANGED:
@@ -652,6 +692,11 @@ void music_box_display_tick(MusicBoxDisplay *display)
 {
     if (!display->enabled) return;
     const uint64_t now = monotonic_milliseconds();
+    if (display->files_notice_until && now >= display->files_notice_until) {
+        display->files_notice_until = 0u;
+        if (display->files_saving) display->files_notice = 5u;
+        display->dirty = true;
+    }
     if (display->recording_notice_until && now >= display->recording_notice_until) {
         display->recording_notice_until = 0u;
         display->dirty = true;

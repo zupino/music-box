@@ -139,7 +139,7 @@ release the button before starting another one.
 
 MIC captures the cleaned microphones, including any sound from the room and
 speakers. MONITOR captures the final digital stereo mix, including loops,
-samples, wave and FluidSynth. Files-mode deletion gestures remain unchanged.
+samples, wave and FluidSynth. Files-mode store/delete actions require a separate confirmation press.
 
 The input is polled in the MIDI thread every 5 ms and debounced for 20 ms by
 default, adding a small edge delay. A button held during startup is ignored until
@@ -225,6 +225,55 @@ They are held in memory only. Saving generated waves to sampler slots and furthe
 envelope controls are deferred. Existing five-mode K2 positions change with the
 new six-zone mapping; `mode_cc_hysteresis` now accepts 0–10 (default 2).
 
+### Files mode: keep favorites or delete samples
+
+Tap a pad to select its sample. The OLED asks `Sx STORE OR DEL?`; the initial
+press never deletes anything. Release the pad, then press:
+
+- **Any pad in the left two columns** to store an independent archive copy.
+- **Any pad in the right two columns** to delete the selected active sample.
+
+Hold the initial pad past `pad_hold_milliseconds` to select **ALL SAMPLES**
+instead. Release it, then use the same left/store or right/delete choice for the
+whole set. Even a long press never deletes without this second press. Changing
+K2 or leaving the prompt untouched for ten seconds cancels the question.
+
+Favorites go to **`/var/lib/music-box/archive`**, separate from automatic recovery
+in `/var/lib/music-box/session`. Each sample is saved in the existing `.bin`
+format and converted by `bin-to-wave-converter.py` to a matching stereo 16-bit
+PCM `.wav`. The retained trim range is exported in both formats. Archiving keeps
+the active sample, its trims and loop assignments unchanged. Deleting an active
+sample never deletes an archived favorite. Loading favorites into slots is not
+implemented yet.
+
+Names use the device's current local clock, a random word and a random suffix,
+for example `261115-120530-cedar-a13f45cd.bin` and `.wav`. Existing names are never
+overwritten, even if the clock is unset or several samples are saved in one
+second. Copy these pairs from the SD card to back them up. Full-set exports use
+one independent pair per populated slot; empty slots are skipped.
+
+Conversion runs in a background worker: playback, MIDI and mode changes continue.
+While `SAVING`, new recording, trimming and deletion are blocked to keep the
+export consistent. Release/retry the recording button after saving finishes.
+You cannot open a Files confirmation during an active recording. The OLED reports
+`SAVED`, `EMPTY`, `BUSY` or `SAVE ERROR`; detailed converter errors appear in
+`journalctl -u music-box -b`. If a bulk export fails, earlier successfully saved
+pairs remain; a retry makes new copies. A power interruption may leave a hidden
+`.pending-*` staging folder or a lone `.bin`, which can be converted later.
+
+The installer installs Python 3 and both helper scripts and creates the archive
+folder for the service user. Existing configs use these defaults automatically:
+
+```ini
+archive_directory=/var/lib/music-box/archive
+archive_script=/usr/local/libexec/music-box/archive-sample.py
+```
+
+For a custom archive directory, create it and grant the service user write access.
+Archives use additional SD-card space: at 48 kHz each second occupies roughly
+384 kB for the binary plus 192 kB for the WAV. Full-card/converter failures report
+an error without deleting the active samples.
+
 ### Active-session persistence
 
 Every completed recording is written immediately to `session_directory`, then
@@ -300,7 +349,7 @@ mode_cc_hysteresis=2
 Loop tracks reference assigned sample storage, so they do not duplicate it.
 The total is `16 x max_sample_seconds x 384 kB` at 48 kHz — about 369 MB with
 the shipped 60-second value. The startup banner prints the figure.
-`pad_hold_milliseconds` now controls loop assignment and Files deletion only.
+`pad_hold_milliseconds` now controls loop assignment and Files select-all only.
 Sampler pads never use hold gestures. Setting `mode_control_enabled=false` pins
 the box to wave mode; recording then defaults to MIC.
 

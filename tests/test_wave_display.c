@@ -4,7 +4,7 @@
 int main(void)
 {
     assert(glyph_for('F')[0] == 0x7f);
-    const char *labels = "FILES WAVE SIN TRI SQR SAW C Q R TAP/HOLD";
+    const char *labels = "FILES WAVE SIN TRI SQR SAW C Q R TAP/HOLD STORE OR DEL LEFT RIGHT ALL SAMPLES? SAVE ERROR SAVED EMPTY BUSY DELETED SAVING CHECK LOG";
     for (const char *c = labels; *c; ++c)
         if (*c != ' ') assert(glyph_for(*c) != font[0].columns);
     MusicBoxDisplay d;
@@ -45,5 +45,22 @@ int main(void)
     source.type = MUSIC_BOX_EVENT_RECORD_CANCELLED;
     music_box_display_handle_event(&d, &source);
     assert(d.recording_slots[MUSIC_BOX_MODE_SAMPLER] == 0);
-    puts("wave display, source icons and Files glyph tests passed");
+    source.type = MUSIC_BOX_EVENT_FILES_PROMPT;
+    source.bank = MUSIC_BOX_MODE_FILES; source.slot = 2; source.value = 1;
+    music_box_display_handle_event(&d, &source);
+    assert(d.files_prompt && !d.files_all && d.files_slot == 2);
+    memset(d.pixels, 0, sizeof(d.pixels)); draw_files_screen(&d);
+    memcpy(before, d.pixels, sizeof(before));
+    source.value = 2; music_box_display_handle_event(&d, &source);
+    assert(d.files_all);
+    memset(d.pixels, 0, sizeof(d.pixels)); draw_files_screen(&d);
+    assert(memcmp(before, d.pixels, sizeof(before)) != 0);
+    source.type = MUSIC_BOX_EVENT_MODE_CHANGED; source.value = MUSIC_BOX_MODE_PAD;
+    music_box_display_handle_event(&d, &source);
+    assert(!d.files_prompt);
+    source.type = MUSIC_BOX_EVENT_ARCHIVE_REQUEST; source.value = 7;
+    music_box_display_handle_event(&d, &source); assert(d.files_saving);
+    source.type = MUSIC_BOX_EVENT_FILES_NOTICE; source.value = 1;
+    music_box_display_handle_event(&d, &source); assert(!d.files_saving && d.files_notice == 1);
+    puts("wave display, source icons and Files confirmation tests passed");
 }

@@ -29,6 +29,10 @@ typedef struct {
     MusicBoxRecordingSource selected_recording_source;
     uint64_t recording_notice_until;
     bool recording_bank_full;
+    bool files_prompt, files_all;
+    uint8_t files_slot, files_notice;
+    uint64_t files_notice_until;
+    bool files_saving;
     uint8_t selected_loop;
     uint8_t selected_sample;
     uint8_t pad_program;

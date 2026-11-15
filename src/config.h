@@ -49,6 +49,8 @@ typedef struct {
     uint8_t loop_panic_cc;
     bool session_persistence_enabled;
     char session_directory[MUSIC_BOX_NAME_LENGTH];
+    char archive_directory[MUSIC_BOX_NAME_LENGTH];
+    char archive_script[MUSIC_BOX_NAME_LENGTH];
 
     uint32_t tempo_millibpm;
     uint32_t beats_per_bar;

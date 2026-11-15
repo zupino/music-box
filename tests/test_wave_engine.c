@@ -8,6 +8,7 @@ int main(void)
     MusicBoxEventQueue events;
     music_box_command_queue_init(&commands);
     music_box_event_queue_init(&events);
+    atomic_init(&engine.archive_busy, false);
     engine.commands = &commands;
     engine.events = &events;
     engine.mode = MUSIC_BOX_MODE_WAVE;

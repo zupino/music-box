@@ -45,6 +45,10 @@ typedef struct {
     MusicBoxNoiseGate noise_gate;
     MusicBoxSessionStore session_store;
     atomic_bool persistence_busy;
+    atomic_bool archive_busy;
+    bool files_prompt, files_wait_release;
+    uint8_t files_origin, files_target;
+    uint64_t files_deadline;
     MusicBoxCommandQueue *commands;
     MusicBoxEventQueue *events;
     atomic_bool jack_shutdown;

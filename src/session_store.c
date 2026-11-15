@@ -69,8 +69,7 @@ bool music_box_session_store_init(MusicBoxSessionStore *store,
     memset(store, 0, sizeof(*store));
     store->enabled = config->session_persistence_enabled;
     store->sample_rate = sample_rate;
-    memcpy(store->directory, config->session_directory,
-           sizeof(store->directory));
+    (void)snprintf(store->directory, sizeof(store->directory), "%s", config->session_directory);
     if (!store->enabled) return true;
     if (mkdir(store->directory, 0755) != 0 && errno != EEXIST) return false;
     struct stat status;

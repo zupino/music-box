@@ -10,7 +10,7 @@
 typedef struct {
     bool enabled;
     uint32_t sample_rate;
-    char directory[MUSIC_BOX_NAME_LENGTH];
+    char directory[128];
 } MusicBoxSessionStore;
 
 bool music_box_session_store_init(MusicBoxSessionStore *store,

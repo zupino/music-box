@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "audio_engine.h"
+#include "archive.h"
 #include "config.h"
 #include "display.h"
 #include "midi.h"
@@ -202,7 +203,7 @@ int main(int argc, char **argv)
         printf("Display: not running (%s)\n",
                config.display_enabled ? "initialization failed" : "disabled in config");
     const size_t pads = music_box_config_mapped_pads(&config);
-    printf("Pads: %zu of %u mapped, hold %u ms to assign loops or delete in Files\n",
+    printf("Pads: %zu of %u mapped, hold %u ms to assign loops or select all in Files\n",
            pads, (unsigned int)MUSIC_BOX_LOOP_COUNT,
            (unsigned int)config.pad_hold_milliseconds);
     printf("Recording: GPIO button, sampler K3 selects MIC/MON (default MIC)\n");
@@ -234,6 +235,7 @@ int main(int argc, char **argv)
         printf("Volume: MIDI control disabled\n");
     fflush(stdout);
 
+    MusicBoxArchiveJob archive = {0};
     unsigned int route_counter = 0u;
     uint32_t volume_generation = music_box_volume_generation(&volume);
     while (keep_running && !music_box_audio_engine_jack_shutdown(&engine)) {
@@ -251,6 +253,18 @@ int main(int argc, char **argv)
                 if (event.type == MUSIC_BOX_EVENT_TRIM_CHANGED) {
                     latest_trim = event;
                     have_trim = true;
+                }
+                continue;
+            }
+            if (event.type == MUSIC_BOX_EVENT_ARCHIVE_REQUEST) {
+                music_box_display_handle_event(&display, &event);
+                if (!music_box_archive_start(&archive, &config, &engine.sampler_bank,
+                        music_box_audio_engine_sample_rate(&engine), (uint16_t)event.value)) {
+                    atomic_store_explicit(&engine.archive_busy, false, memory_order_release);
+                    fprintf(stderr, "Cannot start archive worker for %s\n", config.archive_directory);
+                    MusicBoxEvent failed = {.type = MUSIC_BOX_EVENT_FILES_NOTICE,
+                        .bank = MUSIC_BOX_MODE_FILES, .value = 0u};
+                    music_box_display_handle_event(&display, &failed);
                 }
                 continue;
             }
@@ -272,6 +286,14 @@ int main(int argc, char **argv)
             fflush(stdout);
             music_box_display_show_volume(&display, percent);
         }
+        if (archive.running && atomic_load_explicit(&archive.done, memory_order_acquire)) {
+            music_box_archive_join(&archive);
+            atomic_store_explicit(&engine.archive_busy, false, memory_order_release);
+            MusicBoxEvent result = {.type = MUSIC_BOX_EVENT_FILES_NOTICE,
+                .bank = MUSIC_BOX_MODE_FILES, .value = archive.success ? 1u : 0u};
+            music_box_display_handle_event(&display, &result);
+            printf("Archive: %s in %s\n", archive.success ? "saved" : "failed (some files may have saved)", config.archive_directory);
+        }
         music_box_display_tick(&display);
         /* Batch OLED changes at up to 20 Hz. This keeps I2C writes out of the
            event-drain loop while making the latest pad state visible quickly. */
@@ -280,6 +302,7 @@ int main(int argc, char **argv)
     }
 
     music_box_midi_stop(&midi);
+    music_box_archive_join(&archive);
     music_box_volume_destroy(&volume);
     music_box_display_destroy(&display);
     music_box_audio_engine_destroy(&engine);

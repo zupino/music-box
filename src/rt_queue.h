@@ -90,7 +90,13 @@ typedef enum {
     MUSIC_BOX_EVENT_PAD_PROGRAM_CHANGED,
     MUSIC_BOX_EVENT_WAVE_PARAMETER_CHANGED,
     MUSIC_BOX_EVENT_RECORDING_SOURCE_CHANGED,
-    MUSIC_BOX_EVENT_RECORD_CANCELLED
+    MUSIC_BOX_EVENT_RECORD_CANCELLED,
+    /* value: 0 cancels, 1 selects slot, 2 selects all samples. */
+    MUSIC_BOX_EVENT_FILES_PROMPT,
+    /* value: mask of sample slots; archive_busy protects buffers until joined. */
+    MUSIC_BOX_EVENT_ARCHIVE_REQUEST,
+    /* value: 0 save error, 1 saved, 2 empty, 3 busy, 4 deleted, 5 saving. */
+    MUSIC_BOX_EVENT_FILES_NOTICE
 } MusicBoxEventType;
 
 typedef struct {

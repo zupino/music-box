@@ -18,6 +18,7 @@ SOURCES = \
 	src/echo_cancel.c \
 	src/noise_gate.c \
 	src/session_store.c \
+	src/archive.c \
 	src/audio_engine.c \
 	src/midi.c \
 	src/record_button.c \
@@ -40,7 +41,8 @@ TEST_BINS = \
 	build/test_wave_display \
 	build/test_wave_engine \
 	build/test_record_button \
-	build/test_button_recording
+	build/test_button_recording \
+	build/test_files
 
 .PHONY: all clean install test
 
@@ -87,6 +89,7 @@ test: $(TEST_BINS)
 		echo "Running $$test_binary"; \
 		./$$test_binary || exit 1; \
 	done
+	python3 tests/test_archive.py
 
 install: music-box
 	install -d "$(DESTDIR)$(BINDIR)"
@@ -112,4 +115,7 @@ build/test_record_button: tests/test_record_button.c src/record_button.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $^
 
 build/test_button_recording: tests/test_button_recording.c $(filter-out src/main.c src/midi.c src/display.c,$(SOURCES)) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/audio_engine.c,$^) $(LDLIBS)
+
+build/test_files: tests/test_files.c $(filter-out src/main.c src/midi.c src/display.c,$(SOURCES)) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -std=c11 -o $@ $(filter-out src/audio_engine.c,$^) $(LDLIBS)

@@ -39,10 +39,15 @@ This page summarises the capabilities currently implemented on the main developm
 
 ### Files mode
 
-- a short pad tap deletes that pad's recorded sample and removes any loop
-  assignments which referenced it;
-- holding any pad through the configured hold threshold deletes all recordings;
-- persistent sample files and the session manifest are updated immediately.
+- tap selects one sample; hold selects the full set, without deleting;
+- after releasing, any left-column pad archives, any right-column pad deletes;
+- K2 changes or a ten-second timeout cancel the confirmation;
+- favorites are saved separately as timestamp-word-random `.bin`/`.wav` pairs;
+- the existing converter exports the retained trim range in the background;
+- active samples and loop assignments survive archiving, and deleting active
+  samples never deletes favorites;
+- playback continues while recording, trims and deletion are blocked for export;
+- deletion updates the recovery session immediately after confirmation.
 
 ### Melody mode
 

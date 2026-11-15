@@ -59,6 +59,8 @@ rm -f \
     /usr/local/bin/music-box \
     /usr/local/bin/music-box-check \
     /usr/local/libexec/music-box/start-fluidsynth \
+    /usr/local/libexec/music-box/archive-sample.py \
+    /usr/local/libexec/music-box/bin-to-wave-converter.py \
     /usr/local/libexec/music-box/wait-for-wm8960 \
     /etc/security/limits.d/95-music-box.conf
 rmdir /usr/local/libexec/music-box 2>/dev/null || true
